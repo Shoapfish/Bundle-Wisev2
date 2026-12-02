@@ -72,3 +72,27 @@ until you do this.
    Both the customer (trash icon in the chat window) and the admin (Delete
    conversation button in the Chat page) can delete a whole conversation. It is
    removed for both sides. Re-publish firestore.rules for this to work.
+
+
+NEW FEATURES (search, terms and privacy)
+========================================
+1. Search bar (customer Order page, above the category buttons). Type to filter
+   products live by product name or category name. It works together with the
+   category buttons. No match shows "No products found. Try another search."
+
+2. Terms and Conditions + Privacy Policy agreement
+   Customer Log in and Create account now have a required checkbox. Without it
+   the action is blocked and an error is shown. The two links open popups
+   (close with the X, the Close button, the Esc key, or by clicking outside).
+   The Admin login (admin.html) has no checkbox.
+   - The wording lives in legal.js. It describes what the app actually does
+     (Firebase accounts and database, no payment details collected, no ads or
+     analytics). If you change how data is stored or shared, update legal.js.
+   - Contact details in the popups come from the About us page, so fill that in.
+   - Please have the owner read both documents (and a lawyer if you can) before
+     going live. They are a sensible starting point, not legal advice.
+   - Customers who are already logged in stay logged in (Firebase remembers
+     them), so they see the checkbox the next time they log in or sign up.
+
+No change to firestore.rules is needed for these features. Re-upload all files,
+including the new legal.js.

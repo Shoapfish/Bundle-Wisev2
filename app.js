@@ -1,3 +1,4 @@
+import { openLegal, closeLegal } from "./legal.js";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CUR = "₱"; // change to "$", "€", etc.
@@ -43,6 +44,7 @@ let cart = {}, bundleName = "", note = "";
 let bundles = [], activeDisc = null, bform = null, cartBundles = {}; // saved bundles, discount of the chosen bundle, admin bundle form
 const MODE = document.body.dataset.mode === "admin" ? "admin" : "customer"; // which page this is: index.html or admin.html
 let subs = [], dirty = false, regMode = false, authNote = "";
+let searchQ = "", agreed = false; // customer product search text; Terms/Privacy checkbox state on the customer login/register forms
 let categories = [], catFilter = "all"; // product categories (admin manages them, customers browse them)
 let customers = [], chats = [], selChat = null, selMsgs = [], threadUnsub = null; // admin: customer accounts, chat threads, open thread
 let chatMsgs = [], myChat = null, chatOpen = false; // customer: own chat messages and thread info
@@ -88,6 +90,9 @@ const curDisc = () => activeDisc || discount;
 const discLabel = () => { const d = curDisc(); return d.type === "percent" ? d.value + "% off" : fmt(d.value) + " off"; };
 
 // ---------- login / register ----------
+const agreeHtml = () => `<div class="agree"><input type="checkbox" id="agree" ${agreed ? "checked" : ""} required><label for="agree">I have read and agree to the <a href="#" data-act="showterms">Terms and Conditions</a> and <a href="#" data-act="showprivacy">Privacy Policy</a>.</label></div>`;
+const AGREE_ERR = "Please agree to the Terms and Conditions and Privacy Policy before continuing.";
+const needAgree = () => { if (agreed && $("agree")?.checked) return false; authMsg(AGREE_ERR); $("agree")?.focus(); return true; };
 function renderAuth(){
   const admin = MODE === "admin", login = admin || !regMode;
   $("auth").innerHTML = `<div class="authwrap"><div class="card auth">
@@ -96,6 +101,7 @@ function renderAuth(){
     ${login ? `<div class="stack">
       <div><label for="lemail">Email</label><input id="lemail" type="email" autocomplete="username"></div>
       <div><label for="lpw">Password</label><input id="lpw" type="password" autocomplete="current-password"></div>
+      ${admin ? "" : agreeHtml()}
       <button class="primary" style="width:100%" data-act="login">${admin ? "Log in as admin" : "Log in"}</button></div>
       ${admin ? "" : '<div class="center"><a href="#" data-act="toreg">Create a customer account</a></div>'}`
     : `<div class="stack">
@@ -104,6 +110,7 @@ function renderAuth(){
       <div><label for="remail">Email</label><input id="remail" type="email" autocomplete="username"></div>
       <div><label for="rpw">Password (6 or more characters)</label><input id="rpw" type="password" autocomplete="new-password"></div>
       <div><label for="rpw2">Confirm password</label><input id="rpw2" type="password" autocomplete="new-password"></div>
+      ${agreeHtml()}
       <button class="primary" style="width:100%" data-act="register">Create account</button></div>
       <div class="center"><a href="#" data-act="tolog">Back to log in</a></div>`}
     <div class="msg" id="authmsg" role="alert">${esc(authNote)}</div>
@@ -114,6 +121,7 @@ function renderAuth(){
 const authMsg = t => { const el = $("authmsg"); if (el) el.textContent = t; };
 
 async function doLogin(){
+  if (MODE !== "admin" && needAgree()) return;
   const email = $("lemail").value.trim(), pw = $("lpw").value;
   authMsg("");
   try {
@@ -121,6 +129,7 @@ async function doLogin(){
   } catch (e) { authMsg("Wrong email or password. Try again."); }
 }
 async function doRegister(){
+  if (needAgree()) return;
   const name = $("rname").value.trim(), contact = $("rcontact").value.trim(), email = $("remail").value.trim(), pw = $("rpw").value, pw2 = $("rpw2").value;
   if (!name || !email || pw.length < 6){ authMsg("Enter your name, email and a password of 6 or more characters."); return; }
   if (pw !== pw2){ authMsg("Passwords do not match."); return; }
@@ -131,7 +140,7 @@ async function doRegister(){
 // ---------- session ----------
 async function handleUser(u){
   subs.forEach(f => f()); subs = []; threadUnsub?.(); threadUnsub = null; selChat = null; selMsgs = []; user = u;
-  if (!u){ role = null; profile = null; products = []; orders = []; bundles = []; categories = []; catFilter = "all"; cart = {}; cartBundles = {}; activeDisc = null; customers = []; chats = []; seenPend = null; seenUnread = null; chatMsgs = []; myChat = null; chatOpen = false; $("cw")?.remove(); show("auth"); renderAuth(); return; }
+  if (!u){ role = null; profile = null; products = []; orders = []; bundles = []; categories = []; catFilter = "all"; searchQ = ""; agreed = false; cart = {}; cartBundles = {}; activeDisc = null; customers = []; chats = []; seenPend = null; seenUnread = null; chatMsgs = []; myChat = null; chatOpen = false; $("cw")?.remove(); show("auth"); renderAuth(); return; }
   try { role = (await C.isAdmin(u.uid)) ? "admin" : "customer"; if (!profile) profile = await C.getProfile(u.uid); }
   catch (e) { role = "customer"; }
   if (role !== MODE){ // keep the two logins separate: admins only on admin.html, customers only on index.html
@@ -139,7 +148,7 @@ async function handleUser(u){
     await C.logOut(); return;
   }
   subs.push(
-    C.watchProducts(l => { products = l; for (const id in cart){ const p = products.find(x => x.id == id); if (!p || p.stock <= 0) delete cart[id]; } refresh(); }),
+    C.watchProducts(l => { products = l.sort((x, y) => String(x.name || "").localeCompare(String(y.name || ""), undefined, {sensitivity: "base", numeric: true}) || x.id - y.id); for (const id in cart){ const p = products.find(x => x.id == id); if (!p || p.stock <= 0) delete cart[id]; } refresh(); }),
     C.watchCategories(l => { categories = l.sort((a, b) => (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id)); refresh(); }),
     C.watchDiscount(d => { discount = d || {type:"percent", value:0}; refresh(); }),
     C.watchAbout(a => { about = a || {}; refresh(); }),
@@ -252,7 +261,9 @@ const catOf = id => categories.find(c => c.id === id);
 const catPic = c => c.img ? `<img src="${esc(c.img)}" alt="">` : esc(c.em || "🏷️");
 // customers only see products whose category is active (products without a category are always shown)
 const shownProducts = () => products.filter(p => !p.cat || !catOf(p.cat) || catOf(p.cat).active !== false)
-  .filter(p => catFilter === "all" || p.cat === catFilter);
+  .filter(p => catFilter === "all" || p.cat === catFilter)
+  .filter(p => { const q = searchQ.trim().toLowerCase(); if (!q) return true; return p.name.toLowerCase().includes(q) || (catOf(p.cat)?.name || "").toLowerCase().includes(q); });
+const emptyMsg = () => searchQ.trim() ? "No products found. Try another search." : catFilter !== "all" ? "No products in this category yet." : "No products yet. Please check back soon.";
 const catBar = () => { const act = categories.filter(c => c.active !== false); if (!act.length) return "";
   if (catFilter !== "all" && !act.find(c => c.id === catFilter)) catFilter = "all";
   return `<div class="catbar" role="tablist" aria-label="Categories"><button class="chip ${catFilter === "all" ? "on" : ""}" data-act="catfilter" data-id="all"><span class="cp">🛍️</span>All</button>${act.map(c => `<button class="chip ${catFilter === c.id ? "on" : ""}" data-act="catfilter" data-id="${esc(c.id)}"><span class="cp">${catPic(c)}</span>${esc(c.name)}</button>`).join("")}</div>`; };
@@ -327,8 +338,8 @@ function panelHtml(){
   <label for="note">Note / special request</label><textarea id="note">${esc(note)}</textarea>
   <div class="acts"><button class="primary" data-act="place" ${!t.count || !sc.canFulfil ? "disabled" : ""}>Place pre-order</button><button data-act="summary" ${!t.count ? "disabled" : ""}>Customer summary</button><button data-act="clearcart">Clear</button></div>`;
 }
-const pgOrder = () => `<h1>Order</h1><div id="bundlesec">${bundleSection()}</div><div id="sbanner">${stockBanner()}</div><div id="catbar">${catBar()}</div><div class="two"><div><div class="grid" id="pgrid">${shownProducts().length ? shownProducts().map(prodCard).join("") : '<p class="muted">No products yet. Please check back soon.</p>'}</div></div><aside class="card" id="bpanel">${panelHtml()}</aside></div>`;
-const renderOrderParts = () => { if ($("pgrid")){ $("pgrid").innerHTML = shownProducts().map(prodCard).join("") || '<p class="muted">No products in this category yet.</p>'; if ($("catbar")) $("catbar").innerHTML = catBar(); $("bpanel").innerHTML = panelHtml(); if ($("sbanner")) $("sbanner").innerHTML = stockBanner(); if ($("bundlesec")) $("bundlesec").innerHTML = bundleSection(); } };
+const pgOrder = () => `<h1>Order</h1><div id="bundlesec">${bundleSection()}</div><div id="sbanner">${stockBanner()}</div><div class="searchbar"><label for="psearch" class="sr">Search products</label><input id="psearch" type="search" placeholder="Search products or categories…" value="${esc(searchQ)}" autocomplete="off" aria-controls="pgrid"></div><div id="catbar">${catBar()}</div><div class="two"><div><div class="grid" id="pgrid">${shownProducts().length ? shownProducts().map(prodCard).join("") : `<p class="muted" role="status">${emptyMsg()}</p>`}</div></div><aside class="card" id="bpanel">${panelHtml()}</aside></div>`;
+const renderOrderParts = () => { if ($("pgrid")){ $("pgrid").innerHTML = shownProducts().map(prodCard).join("") || `<p class="muted" role="status">${emptyMsg()}</p>`; if ($("catbar")) $("catbar").innerHTML = catBar(); $("bpanel").innerHTML = panelHtml(); if ($("sbanner")) $("sbanner").innerHTML = stockBanner(); if ($("bundlesec")) $("bundlesec").innerHTML = bundleSection(); } };
 
 // ---------- reports and analytics (admin) ----------
 const DAY = 864e5, RANGES = [[7, "1 week"], [30, "1 month"], [365, "12 months"]]; // date range choices, in this order
@@ -583,6 +594,7 @@ const ACT = {
   }),
   copysum: async () => { flash(await copyText(offerText()) ? "Summary copied. Paste it in a message." : "Could not copy. Please try again."); },
   toreg: () => { regMode = true; renderAuth(); }, tolog: () => { regMode = false; renderAuth(); },
+  showterms: () => openLegal("terms", about), showprivacy: () => openLegal("privacy", about), closelegal: () => closeLegal(),
   install: installApp,
   login: doLogin, register: doRegister, logout: () => C.logOut(),
   add: el => { const p = prod(el.dataset.id); if (!p || p.stock <= 0){ flash("Out of stock."); return; } if (need(p.id) >= p.stock){ flash("Insufficient stock: only " + p.stock + " " + p.name + " available."); renderOrderParts(); return; } cart[p.id] = (cart[p.id] || 0) + 1; if (p.stock - cart[p.id] <= LOW) flash("Low stock: only " + (p.stock - cart[p.id]) + " " + p.name + " left."); renderOrderParts(); },
@@ -627,13 +639,17 @@ const ACT = {
   })
 };
 document.addEventListener("click", e => {
+  if (e.target.id === "legalModal"){ closeLegal(); return; }
   const el = e.target.closest("[data-act]"); if (!el) return;
   if (el.tagName === "A") e.preventDefault();
   ACT[el.dataset.act]?.(el);
 });
-document.addEventListener("input", e => { const t = e.target; if (bform){ if (t.id === "bfn") bform.name = t.value; if (t.id === "bft") bform.type = t.value; if (t.id === "bfv") bform.value = Math.max(0, parseFloat(t.value) || 0); if (t.dataset.bq) bform.qty[t.dataset.bq] = Math.max(0, parseInt(t.value, 10) || 0); }
+document.addEventListener("input", e => { const t = e.target; if (t.id === "psearch"){ searchQ = t.value; renderOrderParts(); return; }
+  if (t.id === "agree"){ agreed = t.checked; if (t.checked) authMsg(""); return; }
+  if (bform){ if (t.id === "bfn") bform.name = t.value; if (t.id === "bft") bform.type = t.value; if (t.id === "bfv") bform.value = Math.max(0, parseFloat(t.value) || 0); if (t.dataset.bq) bform.qty[t.dataset.bq] = Math.max(0, parseInt(t.value, 10) || 0); }
   if (e.target.id === "bn") bundleName = e.target.value; if (e.target.id === "note") note = e.target.value; });
-document.addEventListener("keydown", e => { if (e.key === "Enter" && !regMode && ["lemail", "lpw"].includes(e.target.id)) doLogin();
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("legalModal")) closeLegal();
+  if (e.key === "Enter" && !regMode && ["lemail", "lpw"].includes(e.target.id)) doLogin();
   if (e.key === "Enter" && e.target.id === "cin") ACT.chatsend(); if (e.key === "Enter" && e.target.id === "ain") ACT.adminsend(); });
 document.addEventListener("change", guard(async e => {
   const t = e.target;
